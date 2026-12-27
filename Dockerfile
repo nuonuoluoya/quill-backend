@@ -12,6 +12,9 @@ FROM build AS production-deps
 RUN npm prune --omit=dev
 
 FROM ${NODE_IMAGE} AS runtime
+RUN if command -v apk >/dev/null 2>&1; then apk add --no-cache ffmpeg; \
+    else apt-get update && apt-get install -y --no-install-recommends ffmpeg && apt-get clean && rm -rf /var/lib/apt/lists/*; fi \
+    && ffmpeg -hide_banner -encoders | grep -q libmp3lame
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3210
 WORKDIR /app
 COPY --from=production-deps --chown=node:node /app/package.json ./

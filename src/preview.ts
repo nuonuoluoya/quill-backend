@@ -22,6 +22,10 @@ export async function prepareFirstChapterPreview(
     [sourceId, expectedBuild, entry.id])).rows[0]?.content;
   if (!chapter || chapter.bookId !== sourceId || chapter.buildId !== expectedBuild || chapter.chapterId !== entry.id)
     throw Error('Source chapter identity mismatch');
+  const master = await db.query(
+    'SELECT 1 FROM audio_sources WHERE book_id=$1 AND build_id=$2 AND chapter_id=$3',
+    [sourceId, expectedBuild, entry.id]);
+  if (master.rows.length) throw Error('Private timeline sources cannot be exported as a public preview');
   const assets = (await db.query('SELECT * FROM audio_assets WHERE book_id=$1 AND build_id=$2 AND chapter_id=$3 ORDER BY audio_id',
     [sourceId, expectedBuild, entry.id])).rows;
   const byId = new Map(assets.map(a => [a.audio_id, a]));

@@ -133,7 +133,10 @@ export class BooksService {
         throw new Fault(409, 'BUILD_UPDATE_REQUIRED', '内容状态已变化，请更新');
       const field = kind === 'chapter' ? 'chapter_id' : 'sentence_id';
       const { rows } = await tx.query(
-        `SELECT * FROM audio_assets WHERE book_id=$1 AND build_id=$2 AND kind=$3 AND ${field}=$4`,
+        `SELECT audio_id,duration FROM audio_assets
+         WHERE book_id=$1 AND build_id=$2 AND kind=$3 AND ${field}=$4
+         UNION ALL SELECT audio_id,duration FROM audio_segments
+         WHERE book_id=$1 AND build_id=$2 AND $3='sentence' AND sentence_id=$4`,
         [bookId, buildId, kind, targetId],
       );
       if (!rows[0]) {

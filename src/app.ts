@@ -36,6 +36,7 @@ import { ProgressService } from './progress.js';
 import { FavoritesService, favoriteRequest } from './favorites.js';
 import { Fault } from './errors.js';
 import { Storage, byteRange } from './storage.js';
+import { ClipCache, renderSentence, type Segment } from './audio-renderer.js';
 import { config, production } from './config.js';
 import { contentTypes } from '../contracts/src/index.js';
 import { completeContract } from './api-contract.js';
@@ -199,7 +200,13 @@ class ApiController {
     if (production && (!process.env.READY_TOKEN || h !== `Bearer ${process.env.READY_TOKEN}`))
       throw new Fault(403, 'BOOK_FORBIDDEN', '禁止访问');
     try {
-      await this.s.db.query('SELECT 1');
+      // Even an existing standalone sentence now resolves through the mixed
+      // playback query. Check both relations with the runtime role before traffic.
+      await this.s.db.query(
+        `SELECT s.audio_id, s.sentence_id, s.start_seconds, s.end_seconds, s.duration,
+                s.leading_silence, s.trailing_silence, a.object_key, a.bytes, a.hash
+         FROM audio_segments s JOIN audio_sources a USING (book_id,build_id,chapter_id) LIMIT 0`,
+      );
     } catch {
       throw new Fault(503, 'SERVICE_UNAVAILABLE', '服务未就绪');
     }
@@ -270,6 +277,7 @@ export async function createApp(db = new Database(), storage = new Storage(), mi
   app.use('/v1/me/progress', express.json({ limit: '4kb' }));
   app.use(express.json({ limit: '64kb' }));
   const http = app.getHttpAdapter().getInstance();
+  const clips = new ClipCache();
   http.all('/media/:audioId', async (req: Request, res: Response) => {
     const error = (status: number, code: string, message: string) =>
       res
@@ -290,11 +298,23 @@ export async function createApp(db = new Database(), storage = new Storage(), mi
         !equal(sig, sign(`media:${id}:${exp}`))
       )
         return error(403, 'MEDIA_FORBIDDEN', '音频链接已失效');
-      const a = (await db.query('SELECT * FROM audio_assets WHERE audio_id=$1', [id])).rows[0];
-      if (!a) return error(404, 'MEDIA_NOT_FOUND', '音频不存在');
-      const size = Number(a.bytes);
-      if ((await storage.size(a.object_key)) !== size)
+      // A private source never gets its own public route. Resolve only signed,
+      // immutable audio IDs, including on a cache hit or a HEAD.
+      const asset = (await db.query(
+        'SELECT object_key,bytes FROM audio_assets WHERE audio_id=$1', [id])).rows[0];
+      let clip: Buffer | undefined;
+      if (!asset) {
+        const source = (await db.query<Segment & { object_key: string; bytes: string; hash: string }>(
+          `SELECT s.start_seconds,s.end_seconds,s.leading_silence,s.trailing_silence,
+                  a.object_key,a.bytes,a.hash FROM audio_segments s
+           JOIN audio_sources a USING (book_id,build_id,chapter_id) WHERE s.audio_id=$1`, [id])).rows[0];
+        if (!source) return error(404, 'MEDIA_NOT_FOUND', '音频不存在');
+        clip = await clips.get(id, () =>
+          storage.withSource(source.object_key, Number(source.bytes), source.hash,
+            path => renderSentence(path, source)));
+      } else if ((await storage.size(asset.object_key)) !== Number(asset.bytes))
         return error(503, 'SERVICE_UNAVAILABLE', '音频暂不可用');
+      const size = clip?.length ?? Number(asset.bytes);
       const range =
         req.method === 'HEAD' ? { status: 200 as const } : byteRange(req.headers.range, size);
       res.setHeader('Accept-Ranges', 'bytes');
@@ -309,9 +329,13 @@ export async function createApp(db = new Database(), storage = new Storage(), mi
       res.setHeader('Content-Length', partial ? range.end! - range.start! + 1 : size);
       if (partial) res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
       if (req.method === 'HEAD') return res.end();
+      if (clip) {
+        res.end(partial ? clip.subarray(range.start!, range.end! + 1) : clip);
+        return;
+      }
       await pipeline(
         await storage.stream(
-          a.object_key,
+          asset.object_key,
           partial ? { start: range.start!, end: range.end! } : undefined,
         ),
         res,

@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Private recording for server-rendered sentence audio. Chapter playback is a separate opt-in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["audio", "sha256"],
+  "properties": {
+    "audio": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

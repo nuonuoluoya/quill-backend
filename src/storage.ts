@@ -1,4 +1,9 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { resolve, dirname, sep } from 'node:path';
 import { Readable } from 'node:stream';
@@ -69,14 +74,48 @@ export class Storage {
     }
     return (await stat(this.path(key))).size;
   }
-  async stream(key: string, range?: { start: number; end: number }) {
+  // FFmpeg receives only a verified private local file. S3 sources are staged
+  // in a unique directory for the lifetime of a single uncached request.
+  async withSource<T>(key: string, size: number, hash: string, use: (path: string) => Promise<T>): Promise<T> {
+    const local = this.path(key);
+    if (!Number.isSafeInteger(size) || size < 1 || size >= 256 * 1024 ** 2)
+      throw Error('Invalid audio source size');
+    const temporary = this.s3 ? await mkdtemp(resolve(tmpdir(), 'quill-audio-')) : null;
+    const file = temporary ? resolve(temporary, 'source.mp3') : local;
+    try {
+      const signal = AbortSignal.timeout(5000);
+      const stream = await this.stream(key, undefined, signal);
+      let length = 0;
+      const digest = createHash('sha256');
+      const verify = new Transform({
+        transform(chunk, _, done) {
+          length += chunk.length;
+          if (length > size) return done(Error('Invalid audio source size'));
+          digest.update(chunk);
+          done(null, temporary ? chunk : undefined);
+        },
+      });
+      if (temporary)
+        await pipeline(stream, verify, createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal });
+      else await pipeline(stream, verify, { signal });
+      if (length !== size || digest.digest('hex') !== hash) throw Error('Audio source changed');
+      return await use(file);
+    } finally {
+      if (temporary) {
+        await unlink(file).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
+        await rmdir(temporary);
+      }
+    }
+  }
+
+  async stream(key: string, range?: { start: number; end: number }, signal?: AbortSignal) {
     if (this.s3) {
       const r = await this.s3.send(
         new GetObjectCommand({
           Bucket: config.s3.bucket,
           Key: key,
           Range: range ? `bytes=${range.start}-${range.end}` : undefined,
-        }),
+        }), { abortSignal: signal },
       );
       return r.Body as Readable;
     }

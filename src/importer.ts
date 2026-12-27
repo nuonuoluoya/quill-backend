@@ -1,5 +1,6 @@
 import { validateContentMetadata, episodeFields } from './content-metadata.js';
 import { projectPath } from './paths.js';
+import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { Ajv } from 'ajv';
@@ -7,6 +8,7 @@ import { parseBuffer } from 'music-metadata';
 import { Database } from './db.js';
 import { sha } from './auth.js';
 import { Storage } from './storage.js';
+import { decodedDuration } from './audio-renderer.js';
 import type { Book, Chapter, Visibility } from '../contracts/src/index.js';
 const assert = (ok: unknown, message: string) => {
   if (!ok) throw Error(message);
@@ -23,7 +25,7 @@ export function safePath(value: unknown) {
   );
   return p;
 }
-type FileInfo = { path: string; absolute: string; bytes: number; hash: string; duration?: number };
+type FileInfo = { path: string; absolute: string; bytes: number; hash: string; duration?: number; decoded?: number };
 export interface ValidatedPackage {
   book: any;
   chapters: any[];
@@ -73,6 +75,9 @@ export async function validatePackage(directory: string): Promise<ValidatedPacka
   const va = ajv.compile(
     JSON.parse(await readFile(projectPath('contracts/schemas/chapter-audio.schema.json'), 'utf8')),
   );
+  const sourceSchema = ajv.compile(
+    JSON.parse(await readFile(projectPath('contracts/schemas/sentence-source.schema.json'), 'utf8')),
+  );
   const vm = ajv.compile(JSON.parse(
     await readFile(projectPath('contracts/schemas/content-metadata.schema.json'), 'utf8'),
   ));
@@ -82,6 +87,9 @@ export async function validatePackage(directory: string): Promise<ValidatedPacka
   assert(vm(book), `内容类型/目录 Schema 无效：${ajv.errorsText(vm.errors)}`);
   validateContentMetadata(book);
   assert(book.buildId.length <= 512 && book.textRevision.length <= 512, '版本标识超过 512 字符');
+  // Treat byte-identical aliases as one recording, regardless of chapter order.
+  // Legacy clips and full chapters may still reuse each other.
+  const sourceHashes = new Set<string>(), directHashes = new Set<string>();
   const ids = new Set<string>(),
     chapterIds = new Set<string>(),
     chapterPaths = new Set<string>(),
@@ -106,6 +114,20 @@ export async function validatePackage(directory: string): Promise<ValidatedPacka
       Math.abs(c.chapterDuration - e.duration) <= 0.1 && c.sentences.length === e.sentenceCount,
       '章节计数或时长不一致',
     );
+    let source: FileInfo | undefined;
+    if ('sentenceSource' in c) {
+      assert(sourceSchema(c.sentenceSource) && book.previewOfBookId === undefined, '逐句原音格式错误或用于公开预览');
+      source = await load(c.sentenceSource.audio, true);
+      assert(source.hash === c.sentenceSource.sha256, '逐句原音摘要不匹配');
+      assert(!sourceHashes.has(source.hash), '逐句原音不可跨章节复用');
+      sourceHashes.add(source.hash);
+      // Container duration can include MP3 encoder delay. Only the decoded
+      // timeline is a valid basis for slicing the original.
+      source.decoded ??= await decodedDuration(source.absolute);
+      assert(Number.isFinite(source.decoded) && source.decoded > 0 &&
+        Math.abs(source.decoded - c.chapterDuration) <= 0.1 &&
+        Math.abs(source.decoded - e.duration) <= 0.1, '逐句原音解码时长不符');
+    }
     let playable = 0;
     for (const [i, s] of c.sentences.entries()) {
       assert(!ids.has(s.id) && s.index === i + 1, '句子重复或序号不连续');
@@ -113,16 +135,23 @@ export async function validatePackage(directory: string): Promise<ValidatedPacka
       const review = s.alignment.status === 'needs_review';
       if (review) assert(s.alignment.reasons.some((r: string) => r.trim()), '待复核句必须保留原因');
       const can = ['verified', 'auto_passed'].includes(s.alignment.status) ||
-        (book.allowReviewAudio === true && review && s.audio !== null);
-      if (can) {
+        (book.allowReviewAudio === true && review && (source ? s.duration !== null : s.audio !== null));
+      if (source) {
+        assert(s.audio === null && !s.timing, '原音章节禁止混入逐句文件或旧剪辑时间');
+        if (can) assert(s.sourceTiming && s.padding && Number.isFinite(s.duration) && s.duration > 0,
+          '可播放句缺少原音区间、静音或时长');
+      }
+      if (can && !source) {
         assert(
           typeof s.audio === 'string' && Number.isFinite(s.duration) && s.duration > 0,
           '可播放句缺少音频',
         );
         const a = await load(s.audio, true);
+        directHashes.add(a.hash);
         assert(Math.abs(a.duration! - s.duration) <= 0.1, `句子 ${s.id} 实际时长不符`);
-        playable++;
-      } else
+      }
+      if (can) playable++;
+      else
         assert(
           s.audio === null &&
             s.duration === null &&
@@ -157,7 +186,16 @@ export async function validatePackage(directory: string): Promise<ValidatedPacka
           t && p && !s.timing && t.start < t.end && t.end <= c.chapterDuration + 0.001,
           '补白字段或源时间无效',
         );
-        if (can)
+        if (source) {
+          const available = Math.min(t.end, source.decoded!) - t.start;
+          assert(t.end <= source.decoded! + 0.001 && available >= 0.001 - 1e-9,
+            '原音区间越界或不足一毫秒');
+          if (can) {
+            const duration = t.end - t.start + p.leadingSilence + p.trailingSilence;
+            assert(duration <= 120 && Math.abs(s.duration - duration) <= 0.001 + 1e-9, '逐句原音成品时长不符');
+            s.duration = duration;
+          }
+        } else if (can)
           assert(
             Math.abs(s.duration - (t.end - t.start + p.leadingSilence + p.trailingSilence)) <= 0.1,
             '补白时长不符',
@@ -176,10 +214,14 @@ export async function validatePackage(directory: string): Promise<ValidatedPacka
             a.reasons.length === 0,
           '整章可用状态错误',
         );
+        if (source) assert(safePath(a.audio) === source.path, '整章音频必须引用同一原音文件');
         const f = await load(a.audio, true);
+        if (!source) directHashes.add(f.hash);
+        const duration = source ? source.decoded! : f.duration!;
         assert(
           Math.abs(a.duration - c.chapterDuration) <= 0.1 &&
-            Math.abs(f.duration! - c.chapterDuration) <= 0.1,
+            Math.abs(duration - c.chapterDuration) <= 0.1 &&
+            (!source || Math.abs(a.duration - duration) <= 0.1),
           '整章时长不符',
         );
       } else
@@ -190,6 +232,8 @@ export async function validatePackage(directory: string): Promise<ValidatedPacka
     }
     chapters.push(c);
   }
+  for (const hash of sourceHashes)
+    assert(!directHashes.has(hash), '逐句原音不可用作其他章节的音频或普通逐句文件');
   assert(
     [...files.values()].reduce((n, f) => n + f.bytes, 0) <= 10 * 1024 ** 3,
     '包超过 10 GiB 上限',
@@ -218,6 +262,7 @@ export class ImportService {
       id = b.book.id,
       build = b.buildId;
     assert(b.previewOfBookId === undefined || visibility === 'sample-public', '预览必须以公开样本导入');
+    assert(visibility === 'private' || !p.chapters.some(c => c.sentenceSource), '逐句原音只允许导入私人内容');
     const prior = await this.db.query(
       'SELECT v.digest,v.status,b.visibility FROM book_builds v JOIN books b ON b.book_id=v.book_id WHERE v.book_id=$1 AND v.build_id=$2',
       [id, build],
@@ -253,25 +298,54 @@ export class ImportService {
       );
       assert(staged.rows[0].digest === p.digest, '并发导入包不一致，禁止上传');
     });
-    const assets: any[] = [];
+    type Recording = {
+      audioId: string; chapterId: string; sentenceId: string | null; kind: 'sentence' | 'chapter';
+      objectKey: string; f: FileInfo; duration: number;
+    };
+    const assets: Recording[] = [];
+    const sources: Recording[] = [];
+    const segments: {
+      audioId: string; chapterId: string; sentenceId: string; start: number; end: number;
+      leading: number; trailing: number; duration: number;
+    }[] = [];
     const chapterDtos: Chapter[] = [];
-    const makeAudio = (c: any, s: any | null, a: any) => {
+    const recording = (c: any, s: any | null, a: any): Recording => {
       const audioId = sha(JSON.stringify([id, build, c.chapterId, s?.id ?? null]));
       const f = p.files.get(safePath(a.audio))!;
       const objectKey = `${sha(id)}/${sha(build)}/${audioId}.mp3`;
-      assets.push({
+      return {
         audioId,
         chapterId: c.chapterId,
         sentenceId: s?.id ?? null,
         kind: s ? 'sentence' : 'chapter',
         objectKey,
         f,
-        duration: a.duration,
+        duration: a.duration ?? f.decoded!,
+      };
+    };
+    const sentenceAudio = (c: any, s: any) => {
+      if (s.duration === null) return null;
+      if (!c.sentenceSource) {
+        const asset = recording(c, s, s);
+        assets.push(asset);
+        return asset.audioId;
+      }
+      const audioId = sha(JSON.stringify([id, build, c.chapterId, s.id]));
+      segments.push({
+        audioId, chapterId: c.chapterId, sentenceId: s.id,
+        start: s.sourceTiming.start, end: s.sourceTiming.end,
+        leading: s.padding.leadingSilence, trailing: s.padding.trailingSilence, duration: s.duration,
       });
       return audioId;
     };
     for (const [index, c] of p.chapters.entries()) {
       const ca = c.chapterAudio;
+      // Private source bytes are stored once. A chapter asset is an independent
+      // playback permission and may reference that same immutable object.
+      const source = c.sentenceSource ? recording(c, null, c.sentenceSource) : undefined;
+      if (source) sources.push(source);
+      const chapter = ca?.status === 'available' ? recording(c, null, ca) : undefined;
+      if (chapter) assets.push(chapter);
       chapterDtos.push({
         ...episodeFields(b, b.chapters[index], index),
         bookId: id,
@@ -280,10 +354,10 @@ export class ImportService {
         chapterId: c.chapterId,
         chapterDuration: c.chapterDuration,
         chapterAudio:
-          ca?.status === 'available'
+          chapter
             ? {
                 status: 'available',
-                audioId: makeAudio(c, null, ca),
+                audioId: chapter.audioId,
                 duration: ca.duration,
                 reasons: [],
               }
@@ -300,11 +374,12 @@ export class ImportService {
           ...(s.sourceText ? { sourceText: s.sourceText } : {}),
           duration: s.duration,
           alignment: { status: s.alignment.status, reasons: s.alignment.reasons },
-          audioId: s.audio ? makeAudio(c, s, s) : null,
+          audioId: sentenceAudio(c, s),
         })),
       });
     }
-    for (const a of assets) {
+    const uploads = new Map([...sources, ...assets].map(a => [a.objectKey, a]));
+    for (const a of uploads.values()) {
       const data = await readFile(a.f.absolute);
       assert(sha(data) === a.f.hash, '校验后文件被修改');
       await this.storage.put(a.objectKey, data, a.f.hash);
@@ -359,6 +434,20 @@ export class ImportService {
             [id, build, c.chapterId, s.id, s.index, JSON.stringify(s)],
           );
       }
+      for (const a of sources)
+        await tx.query(
+          'INSERT INTO audio_sources(book_id,build_id,chapter_id,object_key,bytes,hash,duration) VALUES($1,$2,$3,$4,$5,$6,$7)',
+          [id, build, a.chapterId, a.objectKey, a.f.bytes, a.f.hash, a.duration],
+        );
+      for (let offset = 0; offset < segments.length; offset += 500) {
+        await tx.query(
+          `INSERT INTO audio_segments(audio_id,book_id,build_id,chapter_id,sentence_id,start_seconds,end_seconds,leading_silence,trailing_silence,duration)
+           SELECT "audioId",$1,$2,"chapterId","sentenceId","start","end","leading","trailing",duration
+           FROM jsonb_to_recordset($3::jsonb) AS r("audioId" text,"chapterId" text,"sentenceId" text,
+             "start" double precision,"end" double precision,"leading" double precision,"trailing" double precision,duration double precision)`,
+          [id, build, JSON.stringify(segments.slice(offset, offset + 500))],
+        );
+      }
       for (const a of assets)
         await tx.query(
           'INSERT INTO audio_assets(audio_id,book_id,build_id,chapter_id,kind,sentence_id,object_key,bytes,hash,duration) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
@@ -388,14 +477,26 @@ export class ImportService {
   }
   async publish(bookId: string, buildId: string, expected: string | null, actor: string) {
     const assets = await this.db.query(
-      'SELECT object_key,bytes FROM audio_assets WHERE book_id=$1 AND build_id=$2',
+      `SELECT a.object_key,a.bytes,NULL AS source_hash FROM audio_assets a
+       WHERE a.book_id=$1 AND a.build_id=$2 AND NOT EXISTS (
+         SELECT 1 FROM audio_sources s WHERE s.object_key=a.object_key)
+       UNION ALL
+       SELECT object_key,bytes,hash FROM audio_sources WHERE book_id=$1 AND build_id=$2`,
       [bookId, buildId],
     );
-    for (const a of assets.rows)
+    for (const a of assets.rows) {
       assert(
         (await this.storage.size(a.object_key)) === Number(a.bytes),
         '对象缺失或长度错误，禁止发布',
       );
+      // A corrupt source affects many sentences. Check its bytes before switching
+      // the active build, once per recording even with full chapter playback.
+      if (a.source_hash) {
+        const hash = createHash('sha256');
+        for await (const chunk of await this.storage.stream(a.object_key)) hash.update(chunk);
+        assert(hash.digest('hex') === a.source_hash, '原音摘要不匹配，禁止发布');
+      }
+    }
     await this.db.transaction(async (tx) => {
       const b = (await tx.query('SELECT * FROM books WHERE book_id=$1 FOR UPDATE', [bookId]))
         .rows[0];

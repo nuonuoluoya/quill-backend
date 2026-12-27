@@ -40,7 +40,7 @@ export class Database implements Queryable {
   }
   async migrate() {
     // Deliberate, ordered, idempotent migrations; production calls db:migrate explicitly.
-    for (const name of ['001-initial.sql', '002-favorites.sql']) {
+    for (const name of ['001-initial.sql', '002-favorites.sql', '003-audio-timeline.sql']) {
       const sql = await readFile(projectPath('migrations/' + name), 'utf8');
       if (this.local) await this.local.exec(sql);
       else {

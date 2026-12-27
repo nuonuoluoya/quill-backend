@@ -2,6 +2,24 @@
 
 独立 NestJS API，项目目录为 `D:\quill-backend`，原生微信小程序位于 `D:\Quill`。后端已从 `D:\agent\pidanvocal\_mini\backend` 迁出，运行、构建和测试不再依赖原工作区。
 
+## 逐句原音时间清单
+
+一章、一集或一个独立播客部分可用一份完整 MP3 和一份章节 JSON。书级目录仍为 `book.json`。原来的逐句文件包继续可用。新模式只接受 private 导入，API 按已授权句子的时间范围截取原声，补数字静音并返回独立 MP3。默认不能下载或播放整段。现有小程序、收藏和跟读使用原接口。
+
+导入、播放新包以及运行完整测试需要提供含 libmp3lame 的 FFmpeg。Dockerfile 在运行镜像安装并检查编码器。本机可把 ffmpeg 加入 PATH，或把 `FFMPEG_PATH` 配置为可执行文件绝对路径。Windows 测试建议在当前 PowerShell 设置 `$env:FFMPEG_PATH`。旧包播放不调用 FFmpeg。
+
+1. 在独立开发库或已备份的受控目标库按顺序执行 001、002、003 迁移。生产由迁移角色操作，API 账号只使用业务权限。先验证两张新增表可读写，再切换服务。受保护的 ready 会检查音源与句子区间表的读取权限。
+2. 以 [时间清单格式及迁移步骤](docs/AUDIO-TIMELINE.md) 准备素材。English Pod 可以使用下列脚本按原音摘要生成试点包。末尾的期号列表只生成独立试点内容，省略期号才处理全部 365 期并校验原正文版本。输出目录必须是新的，位于两个输入目录之外。
+3. 通过校验后导入指定私有包，复核章数、可播数和来源，再按既有流程发布。仅执行 import 不会改变当前活动内容。
+
+```powershell
+node --import tsx scripts/prepare-timeline.ts $segmentRoot $originalMp3Root $newPackage 1,156,337,365
+npm run cli -- validate $newPackage
+npm run cli -- import $newPackage private
+```
+
+逻辑备份现使用 `quill-transfer-v3`。导入旧版 v1 和 v2 时缺少的表按空表处理。原音与旧音频文件仍须单独备份。
+
 ## 本地启动
 
 需要 Node.js 22.12+。本次迁移保留了依赖、数据库、音频及开发签名密钥，直接启动即可：
