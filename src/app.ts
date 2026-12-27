@@ -304,14 +304,18 @@ export async function createApp(db = new Database(), storage = new Storage(), mi
         'SELECT object_key,bytes FROM audio_assets WHERE audio_id=$1', [id])).rows[0];
       let clip: Buffer | undefined;
       if (!asset) {
-        const source = (await db.query<Segment & { object_key: string; bytes: string; hash: string }>(
+        const source = (await db.query<Segment & { object_key: string; bytes: string; hash: string; shared: boolean }>(
           `SELECT s.start_seconds,s.end_seconds,s.leading_silence,s.trailing_silence,
-                  a.object_key,a.bytes,a.hash FROM audio_segments s
+                  a.object_key,a.bytes,a.hash,
+                  EXISTS (SELECT 1 FROM audio_assets x WHERE x.object_key=a.object_key
+                    AND x.kind='chapter' AND x.book_id=a.book_id AND x.build_id=a.build_id
+                    AND x.chapter_id=a.chapter_id) AS shared
+           FROM audio_segments s
            JOIN audio_sources a USING (book_id,build_id,chapter_id) WHERE s.audio_id=$1`, [id])).rows[0];
         if (!source) return error(404, 'MEDIA_NOT_FOUND', '音频不存在');
         clip = await clips.get(id, () =>
           storage.withSource(source.object_key, Number(source.bytes), source.hash,
-            path => renderSentence(path, source)));
+            path => renderSentence(path, source, source.shared ? source.hash : undefined)));
       } else if ((await storage.size(asset.object_key)) !== Number(asset.bytes))
         return error(503, 'SERVICE_UNAVAILABLE', '音频暂不可用');
       const size = clip?.length ?? Number(asset.bytes);

@@ -8,6 +8,7 @@ import { basename, resolve } from 'node:path';
 import { createApp } from '../src/app.js';
 import { sha } from '../src/auth.js';
 import { AudioRendererBusy, ClipCache } from '../src/audio-renderer.js';
+import * as renderer from '../src/audio-renderer.js';
 import { sign } from '../src/books.js';
 import { Database } from '../src/db.js';
 import { ImportService } from '../src/importer.js';
@@ -191,6 +192,20 @@ it('never falls back to the full track on a changed source, and recovers when it
   }
   const recovered = await http().get(url).expect(200);
   expect(recovered.body.length).toBeLessThan(originalBytes.length);
+});
+
+it('only enables indexed decoding when the source is also the chapter asset', async () => {
+  const spy = vi.spyOn(renderer, 'renderSentence');
+  try {
+    for (const sentence of ['c01-s0004', 'c02-s0001', 'c03-s0002']) {
+      const grant = await post(base + build + '/sentences/' + sentence + '/playback').expect(201);
+      await http().get(media(grant.body.data.url)).expect(200);
+    }
+    const shared = (await db.query("SELECT hash FROM audio_sources WHERE chapter_id='c02'")).rows[0];
+    expect(spy.mock.calls.map(args => args[2])).toEqual([undefined, shared.hash]);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 it('plays explicitly enabled chapter audio and old clips unchanged', async () => {

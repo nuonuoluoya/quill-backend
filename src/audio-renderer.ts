@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
+import { findSeek, type Seek } from './mp3-seek.js';
 
 export type Segment = {
   start_seconds: number;
@@ -15,11 +16,12 @@ const maxSeconds = 120;
 // The input is an operator-validated local path, never a request parameter.
 // Avoid inheriting the API's secrets or including media paths in diagnostics.
 function decode(path: string, args: string[], timeout: number, limit: number,
-                consume?: (chunk: Buffer) => void): Promise<number> {
+                consume?: (chunk: Buffer) => void, byteOffset?: number): Promise<number> {
   if (!isAbsolute(path)) throw Error('Expected a local audio source');
   return new Promise((resolve, reject) => {
     const child = spawn(process.env.FFMPEG_PATH || 'ffmpeg', [
       '-nostdin', '-nostats', '-v', 'error', '-xerror', '-protocol_whitelist', 'file',
+      ...(byteOffset ? ['-skip_initial_bytes', String(byteOffset)] : []),
       '-threads', '1', '-f', 'mp3', '-i', path, '-map', '0:a:0', '-map_metadata', '-1',
       '-threads', '1', ...args, 'pipe:1',
     ], {
@@ -58,29 +60,42 @@ export async function decodedDuration(path: string): Promise<number> {
   return bytes / 32000;
 }
 
-export async function renderSentence(path: string, segment: Segment): Promise<Buffer> {
+export async function renderSentence(path: string, segment: Segment, verifiedHash?: string): Promise<Buffer> {
   const { start_seconds: start, end_seconds: end, leading_silence: lead, trailing_silence: tail } = segment;
   if (![start, end, lead, tail].every(Number.isFinite) || start < 0 || end - start < 0.001 - 1e-9 ||
       lead < 0.2 || lead > 0.5 || tail < 0.2 || tail > 0.5 || end - start + lead + tail > maxSeconds + 1e-9)
     throw Error('Invalid segment bounds');
   const samples = (s: number) => Math.round(s * sampleRate);
-  // Decode from the original zero to avoid seek drift on VBR files. Trim first,
-  // then add digital silence so neither adjacent sentence can enter the output.
-  const filters = [
-    'aresample=' + sampleRate,
-    'atrim=start_sample=' + samples(start) + ':end_sample=' + samples(end),
-    'adelay=' + samples(lead) + 'S:all=1',
-    'apad=pad_len=' + samples(tail),
-    'asetpts=N/SR/TB',
-  ].join(',');
-  const chunks: Buffer[] = [];
-  const size = await decode(path, [
-    '-af', filters, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '80k', '-f', 'mp3',
-  ], 8000, maxBytes, chunk => chunks.push(chunk));
-  // Reject truncated output; 80 kb/s CBR includes at most a few extra MP3 frames.
-  const expected = (end - start + lead + tail) * 10000;
-  if (size < expected - 100 || size > expected + 1400) throw Error('Unexpected rendered length');
-  return Buffer.concat(chunks, size);
+  const deadline = performance.now() + 8000;
+  const seek = verifiedHash ? await findSeek(path, verifiedHash, start, end) : null;
+  const encode = async (anchor: Seek | null) => {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) throw Error('Audio decoding failed or exceeded limit');
+    const base = anchor?.base ?? 0;
+    // Trim before adding silence. A verified anchor restores the original
+    // resampling phase. Without one, decode from the original zero.
+    const filters = [
+      ...(anchor?.trim ? ['atrim=start_sample=' + anchor.trim, 'asetpts=N/SR/TB'] : []),
+      'aresample=' + sampleRate,
+      'atrim=start_sample=' + (samples(start) - base) + ':end_sample=' + (samples(end) - base),
+      'adelay=' + samples(lead) + 'S:all=1',
+      'apad=pad_len=' + samples(tail),
+      'asetpts=N/SR/TB',
+    ].join(',');
+    const chunks: Buffer[] = [];
+    const size = await decode(path, [
+      '-af', filters, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '80k', '-f', 'mp3',
+    ], remaining, maxBytes, chunk => chunks.push(chunk), anchor?.byte);
+    // Reject truncated output; 80 kb/s CBR includes at most a few extra MP3 frames.
+    const expected = (end - start + lead + tail) * 10000;
+    if (size < expected - 100 || size > expected + 1400) throw Error('Unexpected rendered length');
+    return Buffer.concat(chunks, size);
+  };
+  if (seek) {
+    try { return await encode(seek); }
+    catch { /* Retry from zero, sharing the same time budget and queue slot. */ }
+  }
+  return encode(null);
 }
 
 export class AudioRendererBusy extends Error {

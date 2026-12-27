@@ -20,6 +20,17 @@ npm run cli -- import $newPackage private
 
 逻辑备份现使用 `quill-transfer-v3`。导入旧版 v1 和 v2 时缺少的表按空表处理。原音与旧音频文件仍须单独备份。
 
+### 已授权的私有整章原音
+
+哈利波特七卷可按卷生成双用途私有包。每章只保存一个 MP3，整章按签名 URL 支持 Range，点句只返回授权区间及补白。旧公开试读保持独立。先按[输入快照说明](docs/AUDIO-TIMELINE.md#整章共用原音的私有卷)在本机核对旧构建、清单和同版原音。每次指定一卷和一个全新的输出目录。
+
+```powershell
+node --import tsx scripts/prepare-book-audio.ts $snapshot $newPackage
+npm run cli -- validate $newPackage
+```
+
+构建命令只生成并校验包。比对输出摘要、正文版本和计数后按私有导入流程在隔离库验证，发布与回退单独执行。仅在允许整章播放且两种播放方式共用对象时尝试长音轨加速。使用 PATH 中配套的 ffmpeg 和 ffprobe，或把两者放在同一目录并指定 `FFMPEG_PATH`。探测工具缺失时仍能播放，完整测试需安装两者。
+
 ### 依赖与并发验收
 
 按锁文件执行 `npm ci`，分别用 `npm audit --omit=dev` 与 `npm audit` 核查生产和完整依赖。此次更新包括 NestJS 11.2.15、Zod 4.6.7、music-metadata 11.16.1 及 Vitest 4.1.12。运行时依旧需要 Node.js 22.12+ 和带 libmp3lame 的 FFmpeg。
