@@ -17,6 +17,7 @@ type Index = {
   samples: number;
   skipped: number;
   count: number;
+  endGuard: number;
   offsets: Uint32Array;
 };
 type Frame = { pkt_pos: string; pkt_size: string; nb_samples: number };
@@ -54,6 +55,9 @@ async function build(path: string, verifiedHash: string): Promise<Index | null> 
   let pos = Number(frames[0].pkt_pos);
   if (!Number.isSafeInteger(pos) || pos < 0 || !Number.isInteger(skipped) ||
       skipped < 0 || skipped >= samples) return null;
+  // Untagged audio with the very first frame decoded in full cannot have
+  // an initial Xing/Info frame carrying gapless padding instructions.
+  const endGuard = pos === 0 && skipped === 0 ? 0.25 : 1;
   let length = 0, count = 0, ended = false;
   const offsets: number[] = [];
   const digest = createHash('sha256');
@@ -99,7 +103,7 @@ async function build(path: string, verifiedHash: string): Promise<Index | null> 
   }
   if (digest.digest('hex') !== verifiedHash) throw new SourceChanged('Audio source changed');
   if (pos !== length || count <= stride) return null;
-  return { rate, samples, skipped, count, offsets: Uint32Array.from(offsets) };
+  return { rate, samples, skipped, count, endGuard, offsets: Uint32Array.from(offsets) };
 }
 
 // Only offsets, never PCM. At most 64 * 2048 * 4 bytes of offset data.
@@ -126,8 +130,8 @@ export async function findSeek(path: string, verifiedHash: string, start: number
   const index = await pending;
   if (!index) return null;
   const { rate, samples, skipped, count, offsets } = index;
-  // Full decoding owns the final second, including any encoder end padding.
-  if (end + 1 > (count * samples - skipped) / rate) return null;
+  // Keep a full second for potential padding, and a smaller guard on bare audio.
+  if (end + index.endGuard > (count * samples - skipped) / rate) return null;
   // Warm up the bit reservoir, synthesis filterbank and resampler. Restore
   // the exact resampling phase by trimming at a common sample boundary.
   const i = Math.floor(((start - 2) * rate + skipped) / (samples * stride));

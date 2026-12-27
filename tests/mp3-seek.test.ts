@@ -59,6 +59,22 @@ it('uses the original timeline near the beginning and terminal padding', async (
   }
 }, 15000);
 
+it('only shortens the tail guard for untagged MP3 frames starting at byte zero', async () => {
+  const data = await readFile(cbr.file);
+  expect(data.subarray(0, 3).toString()).toBe('ID3');
+  const size = data.subarray(6, 10).reduce((total, n) => total * 128 + n, 0);
+  const frames = data.subarray(10 + size);
+  const file = join(root, 'bare.mp3');
+  await writeFile(file, frames);
+  const hash = digest(frames);
+  const s = clip(320.12345, 3.45);
+  expect(await findSeek(cbr.file, cbr.hash, s.start_seconds, s.end_seconds)).toBeNull();
+  expect(await findSeek(vbr.file, vbr.hash, s.start_seconds, s.end_seconds)).toBeNull();
+  expect((await findSeek(file, hash, s.start_seconds, s.end_seconds))?.byte).toBeGreaterThan(0);
+  expect(await renderSentence(file, s, hash)).toEqual(await renderSentence(file, s));
+  expect(await findSeek(file, hash, 323, 323.96)).toBeNull();
+}, 15000);
+
 it('ignores invalid sources, changed bytes under a reused path, and damaged frame sequences', async () => {
   expect(await findSeek('https://example.invalid/input.mp3', cbr.hash, 310, 311)).toBeNull();
   expect(await findSeek(cbr.file, 'not-a-hash', 310, 311)).toBeNull();
