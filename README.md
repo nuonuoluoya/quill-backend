@@ -20,6 +20,12 @@ npm run cli -- import $newPackage private
 
 逻辑备份现使用 `quill-transfer-v3`。导入旧版 v1 和 v2 时缺少的表按空表处理。原音与旧音频文件仍须单独备份。
 
+### 依赖与并发验收
+
+按锁文件执行 `npm ci`，分别用 `npm audit --omit=dev` 与 `npm audit` 核查生产和完整依赖。此次更新包括 NestJS 11.2.15、Zod 4.6.7、music-metadata 11.16.1 及 Vitest 4.1.12。运行时依旧需要 Node.js 22.12+ 和带 libmp3lame 的 FFmpeg。
+
+同一个授权片段的并发请求会复用处理结果。每进程最多同时处理两个不同的冷片段，另可等待四个，排队上限 1.5 秒。超载会收到 HTTP 503 和 `Retry-After: 1`。已缓存的片段不占队列。独立试点可用 `EP4_MODE=concurrent bash run-englishpod-pilot.sh ep4.tar "$archive_sha" "$image_id"` 验证并发、权限和重试恢复。请使用包含上述变更的试点镜像及对应脚本，旧镜像不支持此队列。测试只允许在隔离环境中执行。
+
 ### English Pod 服务器隔离复验
 
 已部署第 1、156、337、365 期的独立验证包。正式服务仍使用旧切片。运维人员可在已核验的 Linux 试点目录中运行 `bash run-englishpod-pilot.sh ep4.tar "$archive_sha" "$image_id"` 抽验 35 句，使用 `EP4_MODE=all` 验证四期全部 635 句。具体变量、隔离条件和实测数据见[试点验收记录](deploy/ENGLISHPOD-PILOT-2026-12-27.md)。临时库与 API 在验证结束时退出。该脚本不发布正式内容，也不删除线上文件。

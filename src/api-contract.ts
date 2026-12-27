@@ -257,7 +257,15 @@ export function completeContract(document: OpenAPIObject): OpenAPIObject {
         400: { description: 'Malformed Range' },
         403: { description: 'Invalid/expired signature' },
         416: { description: 'Unsatisfiable range; Content-Range: bytes */size' },
-        503: { description: 'Media temporarily unavailable' },
+        503: {
+          description: 'Media temporarily unavailable',
+          headers: {
+            'Retry-After': {
+              description: 'Only for render queue overload or timeout. Delay in seconds.',
+              schema: { type: 'integer', example: 1 },
+            },
+          },
+        },
       },
     };
   return document;

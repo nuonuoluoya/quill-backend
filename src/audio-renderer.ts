@@ -83,14 +83,61 @@ export async function renderSentence(path: string, segment: Segment): Promise<Bu
   return Buffer.concat(chunks, size);
 }
 
+export class AudioRendererBusy extends Error {
+  constructor() { super('Audio renderer busy'); }
+}
+
+const maxActive = 2;
+const maxWaiting = 4;
+const maxWaitMs = 1500;
+
 // Per API instance. Only call after signature validation and database lookup.
 export class ClipCache {
   private readonly ready = new Map<string, { expires: number; data: Buffer }>();
   private readonly pending = new Map<string, Promise<Buffer>>();
+  private readonly waiting = new Map<string, {
+    deadline: number;
+    timer: ReturnType<typeof setTimeout>;
+    resolve: () => void;
+    reject: (error: Error) => void;
+  }>();
+  private active = 0;
   private bytes = 0;
 
   constructor(private readonly capacity = 32 * 1024 ** 2, private readonly ttlMs = 300000,
-              private readonly now: () => number = Date.now) {}
+              private readonly now: () => number = () => performance.now()) {}
+
+  private acquire(key: string): Promise<void> {
+    if (this.active < maxActive) {
+      this.active++;
+      return Promise.resolve();
+    }
+    if (this.waiting.size >= maxWaiting) throw new AudioRendererBusy();
+    return new Promise<void>((resolve, reject) => {
+      const deadline = this.now() + maxWaitMs;
+      const timer = setTimeout(() => {
+        this.waiting.delete(key);
+        reject(new AudioRendererBusy());
+      }, maxWaitMs);
+      this.waiting.set(key, { deadline, timer, resolve, reject });
+    });
+  }
+
+  private release() {
+    // Transfer the slot to the oldest live waiter. A timer can run late if
+    // the event loop was busy, so also check the deadline at handoff.
+    for (const [key, next] of this.waiting) {
+      this.waiting.delete(key);
+      clearTimeout(next.timer);
+      if (this.now() >= next.deadline) {
+        next.reject(new AudioRendererBusy());
+        continue;
+      }
+      next.resolve();
+      return;
+    }
+    this.active--;
+  }
 
   private remove(key: string) {
     const item = this.ready.get(key);
@@ -106,10 +153,16 @@ export class ClipCache {
     }
     const cached = this.ready.get(key);
     if (cached) return cached.data;
-    const running = this.pending.get(key);
-    if (running) return running;
-    if (this.pending.size >= 2) throw Error('Audio renderer busy');
-    const job = Promise.resolve().then(make).then(data => {
+    // Both queued and running work are shared, even when the queue is full.
+    const shared = this.pending.get(key);
+    if (shared) return shared;
+    const job = this.acquire(key).then(async () => {
+      try {
+        return await make();
+      } finally {
+        this.release();
+      }
+    }).then(data => {
       if (data.length && data.length <= this.capacity) {
         while (this.bytes + data.length > this.capacity)
           this.remove(this.ready.keys().next().value!);

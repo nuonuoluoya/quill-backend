@@ -7,10 +7,12 @@ if [[ $# != 3 || ! $2 =~ ^[0-9a-f]{64}$ || ! $3 =~ ^sha256:[0-9a-f]{64}$ ]]; the
   exit 2
 fi
 EP4_MODE=${EP4_MODE:-sample}
+cpus=1
 case "$EP4_MODE" in
   sample) deadline=240 ;;
   all) deadline=900 ;;
-  *) echo "EP4_MODE must be sample or all" >&2; exit 2 ;;
+  concurrent) deadline=300; cpus=2 ;;
+  *) echo "EP4_MODE must be sample, all or concurrent" >&2; exit 2 ;;
 esac
 archive=$1
 digest=$2
@@ -52,7 +54,7 @@ docker exec "$pg" pg_isready -q -h 127.0.0.1 -U ep4_owner -d ep4_pilot
 # Deliver the verifier and package on stdin. No host mounts or published ports.
 size=$(stat -c%s "$script")
 { cat "$script"; cat "$archive"; } | EP4_PASSWORD=$EP4_PASSWORD timeout "$deadline" docker run -i "${flags[@]}" \
-  --name "$tag-api" --network "container:$pg" --read-only --cap-drop ALL --cpus 1 --memory 512m \
+  --name "$tag-api" --network "container:$pg" --read-only --cap-drop ALL --cpus "$cpus" --memory 512m \
   --tmpfs /tmp:rw,nosuid,noexec,nodev,size=96m,mode=1777 -e NODE_ENV=staging -e EP4_PASSWORD -e EP4_MODE="$EP4_MODE" \
   -e SCRIPT_SIZE="$size" "$image" sh -eu -c '
     umask 077

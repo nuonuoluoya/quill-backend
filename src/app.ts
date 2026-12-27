@@ -36,7 +36,7 @@ import { ProgressService } from './progress.js';
 import { FavoritesService, favoriteRequest } from './favorites.js';
 import { Fault } from './errors.js';
 import { Storage, byteRange } from './storage.js';
-import { ClipCache, renderSentence, type Segment } from './audio-renderer.js';
+import { AudioRendererBusy, ClipCache, renderSentence, type Segment } from './audio-renderer.js';
 import { config, production } from './config.js';
 import { contentTypes } from '../contracts/src/index.js';
 import { completeContract } from './api-contract.js';
@@ -340,9 +340,10 @@ export async function createApp(db = new Database(), storage = new Storage(), mi
         ),
         res,
       );
-    } catch {
+    } catch (cause) {
       if (!res.headersSent) {
         res.removeHeader('Content-Length');
+        if (cause instanceof AudioRendererBusy) res.setHeader('Retry-After', '1');
         return error(503, 'SERVICE_UNAVAILABLE', '音频读取失败');
       }
       res.destroy();

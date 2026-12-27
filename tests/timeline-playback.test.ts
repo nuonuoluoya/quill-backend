@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { createApp } from '../src/app.js';
 import { sha } from '../src/auth.js';
+import { AudioRendererBusy, ClipCache } from '../src/audio-renderer.js';
 import { sign } from '../src/books.js';
 import { Database } from '../src/db.js';
 import { ImportService } from '../src/importer.js';
@@ -152,6 +153,24 @@ it('renders a bounded MP3 with digital silence and serves HEAD and byte ranges o
   await http().post(url).expect(405);
 });
 
+it('sends Retry-After only on render overload and keeps signature checks ahead of the queue', async () => {
+  const grant = await post(playback).expect(201);
+  const url = media(grant.body.data.url);
+  const busy = vi.spyOn(ClipCache.prototype, 'get').mockRejectedValue(new AudioRendererBusy());
+  try {
+    await http().get(url + 'x').expect(403);
+    expect(busy).not.toHaveBeenCalled();
+    const response = await http().get(url).expect(503);
+    expect(response.headers['retry-after']).toBe('1');
+    expect(response.body.error.code).toBe('SERVICE_UNAVAILABLE');
+    await http().head(url).expect('Retry-After', '1').expect(503);
+    expect(busy).toHaveBeenCalledTimes(2);
+  } finally {
+    busy.mockRestore();
+  }
+  await http().get(url).expect(200);
+});
+
 it('never falls back to the full track on a changed source, and recovers when it is restored', async () => {
   const grant = await post(base + build + '/sentences/c01-s0002/playback').expect(201);
   const url = media(grant.body.data.url);
@@ -164,6 +183,7 @@ it('never falls back to the full track on a changed source, and recovers when it
     await writeFile(file, corrupted);
     const response = await http().get(url).expect(503);
     expect(response.body.error.code).toBe('SERVICE_UNAVAILABLE');
+    expect(response.headers['retry-after']).toBeUndefined();
     expect(response.text).not.toContain(row.object_key);
     await http().head(url).expect(503);
   } finally {

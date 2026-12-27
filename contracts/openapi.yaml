@@ -3082,7 +3082,16 @@
             "description": "Unsatisfiable range; Content-Range: bytes */size"
           },
           "503": {
-            "description": "Media temporarily unavailable"
+            "description": "Media temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Only for render queue overload or timeout. Delay in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "example": 1
+                }
+              }
+            }
           }
         }
       },
@@ -3148,7 +3157,16 @@
             "description": "Unsatisfiable range; Content-Range: bytes */size"
           },
           "503": {
-            "description": "Media temporarily unavailable"
+            "description": "Media temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Only for render queue overload or timeout. Delay in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "example": 1
+                }
+              }
+            }
           }
         }
       }
