@@ -1,6 +1,6 @@
 # English Pod 四期服务器隔离验证
 
-本次仅验证第 1、156、337、365 期。第 337 期缺教学音频，实际为 7 个学习单元。试点书为 `englishpod-timeline-pilot`，构建为 `englishpod-7422aebc61c4bdf70dfb`。线上 `englishpod-en` 保持原构建，现有用户在小程序里仍听到原切片。试点没有公开入口。
+以下为切换前的四期试点记录，后续结果见[全量发布记录](ENGLISHPOD-TIMELINE-2026-12-27.md)。本次仅验证第 1、156、337、365 期。第 337 期缺教学音频，实际为 7 个学习单元。试点书为 `englishpod-timeline-pilot`，构建为 `englishpod-7422aebc61c4bdf70dfb`。线上 `englishpod-en` 保持原构建，现有用户在小程序里仍听到原切片。试点没有公开入口。
 
 ## 复验方法
 

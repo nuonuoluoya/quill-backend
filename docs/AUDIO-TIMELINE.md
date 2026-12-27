@@ -59,7 +59,7 @@ npm run cli -- rollback $bookId $currentBuild $newBuild
 
 ## 2026-12-27 本地验收
 
-试点与全量导入均为独立环境。生产未切换，旧素材保持。测试使用 Windows、Node 24.11.0、FFmpeg 7.1、PGlite 和本机 HTTP。无真实 PostgreSQL、S3、Docker 或手机生产负载结论。
+本节记录切换前的独立环境测试。后续正式状态和回退步骤见 [English Pod 全量发布记录](../deploy/ENGLISHPOD-TIMELINE-2026-12-27.md)。测试使用 Windows、Node 24.11.0、FFmpeg 7.1、PGlite 和本机 HTTP。无真实 PostgreSQL、S3、Docker 或手机生产负载结论。
 
 | 核验 | 结果 |
 | --- | --- |

@@ -26,9 +26,15 @@ npm run cli -- import $newPackage private
 
 同一个授权片段的并发请求会复用处理结果。每进程最多同时处理两个不同的冷片段，另可等待四个，排队上限 1.5 秒。超载会收到 HTTP 503 和 `Retry-After: 1`。已缓存的片段不占队列。独立试点可用 `EP4_MODE=concurrent bash run-englishpod-pilot.sh ep4.tar "$archive_sha" "$image_id"` 验证并发、权限和重试恢复。请使用包含上述变更的试点镜像及对应脚本，旧镜像不支持此队列。测试只允许在隔离环境中执行。详见[依赖、并发和真机验收边界](deploy/ENGLISHPOD-CONCURRENCY-2026-12-27.md)。
 
+### English Pod 正式服务
+
+2026-12-27 已用后端 `b40ea7d` 全量切换 365 期。原有授权用户刷新“我的内容 → 播客 → English Pod”后照常点句播放。722 份原音对应 88,995 个可播区间，19,437 句仍禁播。正文、进度和收藏保持不变。iPhone 16 Pro Max 已完成试点点播和听感核验，Android 后补。临时手机入口已关闭。
+
+旧切片保留到北京时间 2027-01-03 22:18:42.930316。回退只切内容构建，保持新版 API 兼容两种音频。到期核对签名、备份、活动版本与引用后再回收旧片段。详见[发布检查、回退命令和回收条件](deploy/ENGLISHPOD-TIMELINE-2026-12-27.md)。
+
 ### English Pod 服务器隔离复验
 
-已部署第 1、156、337、365 期的独立验证包。正式服务仍使用旧切片。运维人员可在已核验的 Linux 试点目录中运行 `bash run-englishpod-pilot.sh ep4.tar "$archive_sha" "$image_id"` 抽验 35 句，使用 `EP4_MODE=all` 验证四期全部 635 句。具体变量、隔离条件和实测数据见[试点验收记录](deploy/ENGLISHPOD-PILOT-2026-12-27.md)。临时库与 API 在验证结束时退出。该脚本不发布正式内容，也不删除线上文件。
+试点使用第 1、156、337、365 期的独立验证包。运维人员可在已核验的 Linux 试点目录中运行 `bash run-englishpod-pilot.sh ep4.tar "$archive_sha" "$image_id"` 抽验 35 句，使用 `EP4_MODE=all` 验证四期全部 635 句。具体变量、隔离条件和实测数据见[试点验收记录](deploy/ENGLISHPOD-PILOT-2026-12-27.md)。临时库与 API 在验证结束时退出。该脚本不发布正式内容，也不删除线上文件。
 
 ## 本地启动
 
@@ -185,7 +191,7 @@ npm.cmd run cli -- grant "<手机微信账号user.id>" <bookId>
 
 使用 `npx.cmd tsx scripts/prepare-englishpod.ts SOURCE NEW_OUTPUT_DIRECTORY` 适配源包，再执行 CLI validate/import/publish/grant。输出目录必须新建且位于源目录之外，原始文件不改动。365 期的 8 处缺源保留缺失状态，待复核句不开放播放，不合成整期音频。详见 [内容类型与播客导入说明](docs/CONTENT-TYPES.md)。前端由前端会话接入，生产部署及内容导入结果以独立上线记录为准。
 
-后端播客实现已通过 34 项回归、类型、Schema/OpenAPI、构建及完整素材校验；[English Pod 上线计划](deploy/ENGLISHPOD-PLAN-2026-09-30.md)列出具体发布范围和步骤。2026-09-30 已经用户明确授权部署 `4fa1e86` 并完成私人内容导入：365 期、722 部分、88,995 句可播放，两位原有目标用户均已开通且无到期时间。前端已使用真实登录态通过生产目录、缺失提示及正文联调；刷新“播客”即可查看 English Pod，手机听感仍需实际验收。详见 [English Pod 上线记录](deploy/ENGLISHPOD-IMPORT-2026-09-30.md)。
+后端播客实现已通过 34 项回归、类型、Schema/OpenAPI、构建及完整素材校验；[English Pod 上线计划](deploy/ENGLISHPOD-PLAN-2026-09-30.md)列出具体发布范围和步骤。2026-09-30 已经用户明确授权部署 `4fa1e86` 并完成私人内容导入：365 期、722 部分、88,995 句可播放，两位原有目标用户均已开通且无到期时间。前端已使用真实登录态通过生产目录、缺失提示及正文联调；刷新“播客”即可查看 English Pod，当时尚未进行手机听感验收。详见 [English Pod 上线记录](deploy/ENGLISHPOD-IMPORT-2026-09-30.md)。
 
 ## 第一章游客预览与新用户赠书
 
