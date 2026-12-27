@@ -20,6 +20,10 @@ npm run cli -- import $newPackage private
 
 逻辑备份现使用 `quill-transfer-v3`。导入旧版 v1 和 v2 时缺少的表按空表处理。原音与旧音频文件仍须单独备份。
 
+### English Pod 服务器隔离复验
+
+已部署第 1、156、337、365 期的独立验证包。正式服务仍使用旧切片。运维人员可在已核验的 Linux 试点目录中运行 `bash run-englishpod-pilot.sh ep4.tar "$archive_sha" "$image_id"` 抽验 35 句，使用 `EP4_MODE=all` 验证四期全部 635 句。具体变量、隔离条件和实测数据见[试点验收记录](deploy/ENGLISHPOD-PILOT-2026-12-27.md)。临时库与 API 在验证结束时退出。该脚本不发布正式内容，也不删除线上文件。
+
 ## 本地启动
 
 需要 Node.js 22.12+。本次迁移保留了依赖、数据库、音频及开发签名密钥，直接启动即可：

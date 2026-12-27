@@ -1,0 +1,2 @@
+deploy/run-englishpod-pilot.sh text eol=lf
+deploy/englishpod-pilot.mjs text eol=lf
