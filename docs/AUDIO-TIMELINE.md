@@ -48,7 +48,7 @@
 
 两处路径完全一致。先执行 `npm run cli -- validate NEW_PACKAGE`，再按私有包流程导入和验收。生成时间清单本身不会开放全文。发布后，客户端从新构建详情读取 `chapterAudioStatus`，从章节读取独立的 `chapterAudio`，通过 `POST /v1/books/{bookId}/builds/{buildId}/chapters/{chapterId}/playback` 取得短期流式链接。即使本章 `playableCount` 为零也只按整章授权决定能否全文播放。签发失败时不得从片段路径推导原音地址。
 
-见[本次三套内容的发布和回退记录](../deploy/FULL-EPISODES-2026-12-28.md)。
+见[本次三套内容的发布和退役记录](../deploy/FULL-EPISODES-2026-12-28.md)。
 
 ## 整章共用原音的私有卷
 
