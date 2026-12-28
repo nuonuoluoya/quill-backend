@@ -33,6 +33,23 @@
 - 不同学习单元不得重用同一私有母带，也不能把它作为某个句子的独立 MP3。只有另获整章播放授权时才设置 `chapterAudio.status = available`，必须指向本章同一文件。库内只存一份音频对象。公开预览导出拒绝私有原音章，旧预览独立保留。
 - 旧式章节和新式章节能在同一私有构建共存。沿用 bookId、textRevision、chapterId、sentenceId 和顺序，任何媒体或区间变化均需新 buildId。不同正文版本不得套用既有位置或收藏。
 
+## 已有时间清单的播客与电视剧
+
+单元以章节 ID 为准。双部分播客对话与教学各自独立，单教学播客每期仅一个单元，电视剧每集一个单元。完整原音可能包含未列为可点播句子的片段。确认授权覆盖这份完整文件后，再开放该单元的全文播放。没有原音的部分继续保持缺源。仅有逐句授权时，保持现有不可用状态。
+
+从已核验的私有时间清单包生成**新版本**。书和每份章节清单使用同一个新 `buildId`，保留 `textRevision`、所有正文与区间、审核原因和 `allowReviewAudio` 原设置。在获准单元添加或替换以下字段。示例时长为 60 秒，实际使用逐句原音的解码时长。
+
+```json
+{
+  "sentenceSource": { "audio": "audio/c01.mp3", "sha256": "<64位文件摘要>" },
+  "chapterAudio": { "status": "available", "audio": "audio/c01.mp3", "duration": 60, "reasons": [] }
+}
+```
+
+两处路径完全一致。先执行 `npm run cli -- validate NEW_PACKAGE`，再按私有包流程导入和验收。生成时间清单本身不会开放全文。发布后，客户端从新构建详情读取 `chapterAudioStatus`，从章节读取独立的 `chapterAudio`，通过 `POST /v1/books/{bookId}/builds/{buildId}/chapters/{chapterId}/playback` 取得短期流式链接。即使本章 `playableCount` 为零也只按整章授权决定能否全文播放。签发失败时不得从片段路径推导原音地址。
+
+见[本次三套内容的发布和回退记录](../deploy/FULL-EPISODES-2026-12-28.md)。
+
 ## 整章共用原音的私有卷
 
 `scripts/prepare-book-audio.ts` 接受一卷本地核验快照和一个不存在的输出目录。当前仅接受已登记的 hp1-en 至 hp7-en 原私有构建。准备快照前从可信旧包重算清单及正文摘要，与当前活动构建核对。输入的核验标记由操作者负责，只能在原声、时间来源和句子边界已核对后设置。不能把未核实的录音直接放入快照。
